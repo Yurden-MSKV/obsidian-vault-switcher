@@ -36,6 +36,14 @@ The plugin is based on [Same Window Vault Switcher](https://github.com/jonasflin
 
 Requires Node.js and npm. Run `npm ci`, followed by `npm run build`. The production bundle is written to `main.js`.
 
+## Build attestations
+
+Release builds are attested with GitHub Actions. To verify a downloaded release asset, run:
+
+```sh
+gh attestation verify main.js --repo Yurden-MSKV/obsidian-vault-switcher
+```
+
 ## Versioning
 
 Use semantic versions. Run `npm version patch --no-git-tag-version` for a fix, or `minor`/`major` for larger changes. The npm `version` hook updates `manifest.json` and adds the version-to-`minAppVersion` entry in `versions.json`.
@@ -73,6 +81,14 @@ Use semantic versions. Run `npm version patch --no-git-tag-version` for a fix, o
 ### Сборка
 
 Нужны Node.js и npm. Выполните `npm ci`, затем `npm run build`. Готовая сборка создаётся в `main.js`.
+
+### Проверка аттестации сборки
+
+Релизные файлы аттестуются через GitHub Actions. Проверить скачанный файл можно командой:
+
+```sh
+gh attestation verify main.js --repo Yurden-MSKV/obsidian-vault-switcher
+```
 
 ### Версии
 

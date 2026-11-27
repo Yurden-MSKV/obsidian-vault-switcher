@@ -1,0 +1,92 @@
+name: Build, attest, and release
+
+on:
+  push:
+    tags:
+      - '[0-9]*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Exact release tag to verify and attest (must match manifest.json)
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+    steps:
+      - name: Check out release source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build plugin
+        run: |
+          npm run build
+          node --check main.js
+
+      - name: Validate release version
+        shell: bash
+        run: |
+          node <<'NODE'
+          const fs = require("node:fs");
+          const manifest = JSON.parse(fs.readFileSync("manifest.json", "utf8"));
+          const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+          const versions = JSON.parse(fs.readFileSync("versions.json", "utf8"));
+          const tag = process.env.RELEASE_TAG;
+          if (tag.startsWith("v")) throw new Error(`Release tag must not start with v: ${tag}`);
+          if (manifest.version !== tag) throw new Error(`Tag ${tag} must match manifest version ${manifest.version}`);
+          if (pkg.version !== manifest.version) throw new Error("package.json and manifest.json versions differ");
+          if (versions[manifest.version] !== manifest.minAppVersion) throw new Error("versions.json entry is missing or inconsistent");
+          NODE
+
+      - name: Prepare release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          mkdir -p dist
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            gh release download "$RELEASE_TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --pattern main.js \
+              --pattern manifest.json \
+              --dir dist
+            cmp main.js dist/main.js
+            cmp manifest.json dist/manifest.json
+          else
+            cp main.js manifest.json dist/
+          fi
+
+      - name: Attest release assets
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/main.js
+            dist/manifest.json
+
+      - name: Publish GitHub Release
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: Cross Vault Switcher ${{ env.RELEASE_TAG }}
+          files: |
+            dist/main.js
+            dist/manifest.json
