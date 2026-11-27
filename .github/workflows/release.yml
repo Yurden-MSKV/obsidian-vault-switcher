@@ -78,8 +78,8 @@ jobs:
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: |
-            dist/main.js
-            dist/manifest.json
+            main.js
+            manifest.json
 
       - name: Publish GitHub Release
         if: github.event_name == 'push'
