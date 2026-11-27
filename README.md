@@ -11,7 +11,7 @@ A desktop-only Obsidian plugin for switching between registered vaults.
 - **Left-click** a vault in the built-in Vault profile menu to switch the current window to it.
 - **Ctrl+left-click** (or **Cmd+click** on macOS) to open the vault in a separate window and keep the current window open.
 - If the target vault is already open, the plugin focuses its window and leaves the current one open.
-- The **Switch vault in this window** command always switches the current window.
+- In the Command palette, run **Switch vault in this window**, then choose a vault to replace the one in the current window.
 
 ## Installation
 
@@ -57,7 +57,7 @@ Use semantic versions. Run `npm version patch --no-git-tag-version` for a fix, o
 - **ЛКМ** по волту в меню профиля Obsidian переключает на него текущее окно.
 - **Ctrl+ЛКМ** (на macOS — **Cmd+ЛКМ**) открывает волт в отдельном окне, оставляя текущее открытым.
 - Если волт уже открыт, плагин переключает фокус на его окно, не закрывая текущее.
-- Команда **Switch vault in this window** всегда переключает текущее окно.
+- В палитре команд запустите **Switch vault in this window** и выберите волт — он заменит текущий в этом же окне.
 
 ### Установка
 
