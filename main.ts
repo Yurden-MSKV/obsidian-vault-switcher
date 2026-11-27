@@ -109,11 +109,20 @@ interface MainApi {
 	currentJson(wcId: number): string;
 	findShowing(vaultId: string, excludeWcId: number): number;
 	reconcileWindows(): string;
+	releaseNativeWindowMapping(wcId: number, targetId: string): string;
 	swap(wcId: number, targetId: string): string;
 }
 
 interface SwapResult {
 	ok: boolean;
+	error?: string;
+}
+
+interface NativeMappingResult {
+	ok: boolean;
+	released?: boolean;
+	realId?: string;
+	shownId?: string;
 	error?: string;
 }
 
@@ -146,7 +155,7 @@ function errorText(e: unknown): string {
 const MAIN_PROCESS_CODE = String.raw`(function () {
 	const G = globalThis;
 	const KEY = "__crossVaultSwitcher";
-	if (G[KEY] && G[KEY].api && G[KEY].api.version === 2) return G[KEY].api;
+	if (G[KEY] && G[KEY].api && G[KEY].api.version === 3) return G[KEY].api;
 
 	const req = process.mainModule.require.bind(process.mainModule);
 	const { ipcMain, BrowserWindow, app, webContents } = req("electron");
@@ -154,7 +163,8 @@ const MAIN_PROCESS_CODE = String.raw`(function () {
 	const path = req("path");
 
 	const prev = G[KEY];
-	const st = G[KEY] = prev ? Object.assign(prev, { api: null }) : { overrides: {}, watched: {}, quitting: false, hooked: false, origVault: null, origList: null, api: null, logFile: null };
+	const st = G[KEY] = prev ? Object.assign(prev, { api: null }) : { overrides: {}, watched: {}, closeHandlers: {}, quitting: false, hooked: false, origVault: null, origList: null, api: null, logFile: null };
+	if (!st.closeHandlers) st.closeHandlers = {};
 	if (!st.logFile) st.logFile = null;
 
 	function log(msg) {
@@ -270,18 +280,21 @@ const MAIN_PROCESS_CODE = String.raw`(function () {
 	function watch(win, wcId) {
 		if (st.watched[wcId]) return;
 		st.watched[wcId] = true;
-		win.once("closed", () => {
+		const onClosed = () => {
 			log("closed wc=" + wcId);
 			delete st.overrides[wcId];
 			delete st.watched[wcId];
+			delete st.closeHandlers[wcId];
 			if (!st.quitting) reconcile(wcId);
-		});
+		};
+		st.closeHandlers[wcId] = onClosed;
+		win.once("closed", onClosed);
 	}
 
 	installDiagnostics();
 
 	const api = {
-		version: 2,
+		version: 3,
 		setLog(file) { st.logFile = file || null; log("log started, pid=" + process.pid + " electron=" + process.versions.electron); return "ok"; },
 		log(msg) { log(String(msg)); return "ok"; },
 		install() { hook(); return "ok"; },
@@ -289,6 +302,50 @@ const MAIN_PROCESS_CODE = String.raw`(function () {
 		currentJson(wcId) { hook(); const wc = webContents.fromId(wcId); return JSON.stringify(wc ? effective(wc) : {}); },
 		findShowing(vaultId, excludeWcId) { hook(); const w = showing(vaultId, excludeWcId); return w ? w.id : -1; },
 		reconcileWindows() { hook(); reconcile(-1); return "ok"; },
+		releaseNativeWindowMapping(wcId, targetId) {
+			hook();
+			const wc = webContents.fromId(wcId);
+			const win = wc && BrowserWindow.fromWebContents(wc);
+			if (!wc || !win) return JSON.stringify({ ok: false, error: "Current window not found" });
+			const real = realVault(wc);
+			const shown = effective(wc);
+			if (!real.id || real.id !== targetId || shown.id === targetId) {
+				return JSON.stringify({ ok: true, released: false, realId: real.id || "", shownId: shown.id || "" });
+			}
+			if (!shown.id || !shown.path) {
+				return JSON.stringify({ ok: false, error: "Current effective vault could not be identified" });
+			}
+
+			// Obsidian keeps its original vault -> BrowserWindow entry after an
+			// in-place swap. Its vault-open handler then focuses this window
+			// instead of creating a new one for the original vault. Run and remove
+			// Obsidian's native "closed" bookkeeping callback without closing the
+			// BrowserWindow, then keep our effective-vault override in place.
+			const nativeClose = win.listeners("closed").find((listener) => {
+				const source = Function.prototype.toString.call(listener);
+				return source.includes("delete T[") && source.includes("ke(");
+			});
+			if (!nativeClose) {
+				return JSON.stringify({ ok: false, error: "Obsidian native window mapping callback not found" });
+			}
+
+			const pluginClose = st.closeHandlers[wcId];
+			if (pluginClose) win.removeListener("closed", pluginClose);
+			delete st.closeHandlers[wcId];
+			delete st.watched[wcId];
+			try {
+				nativeClose.call(win);
+				win.removeListener("closed", nativeClose);
+				st.overrides[wcId] = { id: shown.id, path: path.resolve(shown.path) };
+				watch(win, wcId);
+				reconcile(-1);
+				log("released native mapping wc=" + wcId + " original=" + real.id + " shown=" + shown.id);
+				return JSON.stringify({ ok: true, released: true, realId: real.id, shownId: shown.id });
+			} catch (e) {
+				watch(win, wcId);
+				return JSON.stringify({ ok: false, error: String(e) });
+			}
+		},
 		swap(wcId, targetId) {
 			hook();
 			const wc = webContents.fromId(wcId);
@@ -498,11 +555,23 @@ export default class CrossVaultSwitcher extends Plugin {
 	private openSeparateWindow(path: string): unknown {
 		const rm = remote();
 		const self = rm?.getCurrentWindow();
-		// A window may have been closed outside this plugin since the last
-		// in-place swap. Correct stale "open" flags before Obsidian decides
-		// whether to create or focus a window for this vault.
+		// If this is the original vault assigned to the current BrowserWindow,
+		// Obsidian will focus this window instead of creating another one.
 		try {
-			this.getMainApi().reconcileWindows();
+			const api = this.getMainApi();
+			const targetId = this.findVaultId(api, path);
+			if (targetId && rm) {
+				const wcId = rm.getCurrentWebContents().id;
+				const mapping = JSON.parse(api.releaseNativeWindowMapping(wcId, targetId)) as NativeMappingResult;
+				this.dlog(`native mapping result ${JSON.stringify(mapping)}`);
+				if (!mapping.ok) {
+					new Notice(`Не удалось открыть отдельное окно: ${mapping.error ?? "ошибка привязки окна"}`);
+					return false;
+				}
+			}
+			// Correct stale "open" flags before Obsidian decides whether to
+			// create or focus a window for this vault.
+			api.reconcileWindows();
 		} catch (e) {
 			this.dlog(`could not reconcile vault windows before opening: ${errorText(e)}`);
 		}

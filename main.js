@@ -45,7 +45,7 @@ function errorText(e) {
 var MAIN_PROCESS_CODE = String.raw`(function () {
 	const G = globalThis;
 	const KEY = "__crossVaultSwitcher";
-	if (G[KEY] && G[KEY].api && G[KEY].api.version === 2) return G[KEY].api;
+	if (G[KEY] && G[KEY].api && G[KEY].api.version === 3) return G[KEY].api;
 
 	const req = process.mainModule.require.bind(process.mainModule);
 	const { ipcMain, BrowserWindow, app, webContents } = req("electron");
@@ -53,7 +53,8 @@ var MAIN_PROCESS_CODE = String.raw`(function () {
 	const path = req("path");
 
 	const prev = G[KEY];
-	const st = G[KEY] = prev ? Object.assign(prev, { api: null }) : { overrides: {}, watched: {}, quitting: false, hooked: false, origVault: null, origList: null, api: null, logFile: null };
+	const st = G[KEY] = prev ? Object.assign(prev, { api: null }) : { overrides: {}, watched: {}, closeHandlers: {}, quitting: false, hooked: false, origVault: null, origList: null, api: null, logFile: null };
+	if (!st.closeHandlers) st.closeHandlers = {};
 	if (!st.logFile) st.logFile = null;
 
 	function log(msg) {
@@ -169,18 +170,21 @@ var MAIN_PROCESS_CODE = String.raw`(function () {
 	function watch(win, wcId) {
 		if (st.watched[wcId]) return;
 		st.watched[wcId] = true;
-		win.once("closed", () => {
+		const onClosed = () => {
 			log("closed wc=" + wcId);
 			delete st.overrides[wcId];
 			delete st.watched[wcId];
+			delete st.closeHandlers[wcId];
 			if (!st.quitting) reconcile(wcId);
-		});
+		};
+		st.closeHandlers[wcId] = onClosed;
+		win.once("closed", onClosed);
 	}
 
 	installDiagnostics();
 
 	const api = {
-		version: 2,
+		version: 3,
 		setLog(file) { st.logFile = file || null; log("log started, pid=" + process.pid + " electron=" + process.versions.electron); return "ok"; },
 		log(msg) { log(String(msg)); return "ok"; },
 		install() { hook(); return "ok"; },
@@ -188,6 +192,50 @@ var MAIN_PROCESS_CODE = String.raw`(function () {
 		currentJson(wcId) { hook(); const wc = webContents.fromId(wcId); return JSON.stringify(wc ? effective(wc) : {}); },
 		findShowing(vaultId, excludeWcId) { hook(); const w = showing(vaultId, excludeWcId); return w ? w.id : -1; },
 		reconcileWindows() { hook(); reconcile(-1); return "ok"; },
+		releaseNativeWindowMapping(wcId, targetId) {
+			hook();
+			const wc = webContents.fromId(wcId);
+			const win = wc && BrowserWindow.fromWebContents(wc);
+			if (!wc || !win) return JSON.stringify({ ok: false, error: "Current window not found" });
+			const real = realVault(wc);
+			const shown = effective(wc);
+			if (!real.id || real.id !== targetId || shown.id === targetId) {
+				return JSON.stringify({ ok: true, released: false, realId: real.id || "", shownId: shown.id || "" });
+			}
+			if (!shown.id || !shown.path) {
+				return JSON.stringify({ ok: false, error: "Current effective vault could not be identified" });
+			}
+
+			// Obsidian keeps its original vault -> BrowserWindow entry after an
+			// in-place swap. Its vault-open handler then focuses this window
+			// instead of creating a new one for the original vault. Run and remove
+			// Obsidian's native "closed" bookkeeping callback without closing the
+			// BrowserWindow, then keep our effective-vault override in place.
+			const nativeClose = win.listeners("closed").find((listener) => {
+				const source = Function.prototype.toString.call(listener);
+				return source.includes("delete T[") && source.includes("ke(");
+			});
+			if (!nativeClose) {
+				return JSON.stringify({ ok: false, error: "Obsidian native window mapping callback not found" });
+			}
+
+			const pluginClose = st.closeHandlers[wcId];
+			if (pluginClose) win.removeListener("closed", pluginClose);
+			delete st.closeHandlers[wcId];
+			delete st.watched[wcId];
+			try {
+				nativeClose.call(win);
+				win.removeListener("closed", nativeClose);
+				st.overrides[wcId] = { id: shown.id, path: path.resolve(shown.path) };
+				watch(win, wcId);
+				reconcile(-1);
+				log("released native mapping wc=" + wcId + " original=" + real.id + " shown=" + shown.id);
+				return JSON.stringify({ ok: true, released: true, realId: real.id, shownId: shown.id });
+			} catch (e) {
+				watch(win, wcId);
+				return JSON.stringify({ ok: false, error: String(e) });
+			}
+		},
 		swap(wcId, targetId) {
 			hook();
 			const wc = webContents.fromId(wcId);
@@ -366,7 +414,18 @@ var CrossVaultSwitcher = class extends import_obsidian.Plugin {
     const rm = remote();
     const self = rm?.getCurrentWindow();
     try {
-      this.getMainApi().reconcileWindows();
+      const api = this.getMainApi();
+      const targetId = this.findVaultId(api, path);
+      if (targetId && rm) {
+        const wcId = rm.getCurrentWebContents().id;
+        const mapping = JSON.parse(api.releaseNativeWindowMapping(wcId, targetId));
+        this.dlog(`native mapping result ${JSON.stringify(mapping)}`);
+        if (!mapping.ok) {
+          new import_obsidian.Notice(`\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043E\u0442\u043A\u0440\u044B\u0442\u044C \u043E\u0442\u0434\u0435\u043B\u044C\u043D\u043E\u0435 \u043E\u043A\u043D\u043E: ${mapping.error ?? "\u043E\u0448\u0438\u0431\u043A\u0430 \u043F\u0440\u0438\u0432\u044F\u0437\u043A\u0438 \u043E\u043A\u043D\u0430"}`);
+          return false;
+        }
+      }
+      api.reconcileWindows();
     } catch (e) {
       this.dlog(`could not reconcile vault windows before opening: ${errorText(e)}`);
     }
