@@ -73,6 +73,7 @@ interface BrowserWindowLike {
 	unmaximize(): void;
 	setFullScreen(flag: boolean): void;
 	focus(): void;
+	setAppDetails(options: { appId: string }): void;
 }
 
 interface IpcRendererLike {
@@ -410,6 +411,11 @@ export default class CrossVaultSwitcher extends Plugin {
 		this.patch();
 		document.addEventListener("pointerdown", this.onPointerDownCapture, true);
 		document.addEventListener("click", this.onClickCapture, true);
+		try {
+			this.setTaskbarAppId(remote()?.getCurrentWindow());
+		} catch (e) {
+			this.dlog(`could not set current taskbar identity: ${errorText(e)}`);
+		}
 
 		this.addCommand({
 			id: "switch-vault-in-current-window",
@@ -505,6 +511,17 @@ export default class CrossVaultSwitcher extends Plugin {
 			this.mainApi?.log("[renderer] " + msg);
 		} catch {
 			// Logging is best-effort.
+		}
+	}
+
+	private setTaskbarAppId(win: BrowserWindowLike | null | undefined) {
+		if (!Platform.isWin || !win) return;
+		try {
+			// Match the AppUserModelID on the installed Obsidian shortcut so
+			// Windows groups this BrowserWindow with the pinned Obsidian icon.
+			win.setAppDetails({ appId: "md.obsidian" });
+		} catch (e) {
+			this.dlog(`could not set Windows taskbar identity: ${errorText(e)}`);
 		}
 	}
 
@@ -634,6 +651,7 @@ export default class CrossVaultSwitcher extends Plugin {
 					if (existing) {
 						window.clearInterval(timer);
 						this.dlog(`existing vault window found id=${existing.id}`);
+						this.setTaskbarAppId(existing);
 						existing.focus();
 						return;
 					}
@@ -652,6 +670,7 @@ export default class CrossVaultSwitcher extends Plugin {
 	}
 
 	private focusWhenVisible(target: BrowserWindowLike) {
+		this.setTaskbarAppId(target);
 		const focus = () => {
 			try {
 				if (target.isDestroyed()) return true;
@@ -686,6 +705,7 @@ export default class CrossVaultSwitcher extends Plugin {
 			const other = rm.BrowserWindow.fromId(winId);
 			if (other && other.id !== self.id) {
 				this.suppressCloseForCurrentTask();
+				this.setTaskbarAppId(other);
 				other.focus();
 				return true;
 			}

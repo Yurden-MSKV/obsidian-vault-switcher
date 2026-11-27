@@ -297,6 +297,11 @@ var CrossVaultSwitcher = class extends import_obsidian.Plugin {
     this.patch();
     document.addEventListener("pointerdown", this.onPointerDownCapture, true);
     document.addEventListener("click", this.onClickCapture, true);
+    try {
+      this.setTaskbarAppId(remote()?.getCurrentWindow());
+    } catch (e) {
+      this.dlog(`could not set current taskbar identity: ${errorText(e)}`);
+    }
     this.addCommand({
       id: "switch-vault-in-current-window",
       name: "Switch vault in this window",
@@ -374,6 +379,14 @@ var CrossVaultSwitcher = class extends import_obsidian.Plugin {
     try {
       this.mainApi?.log("[renderer] " + msg);
     } catch {
+    }
+  }
+  setTaskbarAppId(win) {
+    if (!import_obsidian.Platform.isWin || !win) return;
+    try {
+      win.setAppDetails({ appId: "md.obsidian" });
+    } catch (e) {
+      this.dlog(`could not set Windows taskbar identity: ${errorText(e)}`);
     }
   }
   // ---------------------------------------------------------------- helpers
@@ -476,6 +489,7 @@ var CrossVaultSwitcher = class extends import_obsidian.Plugin {
           if (existing) {
             window.clearInterval(timer);
             this.dlog(`existing vault window found id=${existing.id}`);
+            this.setTaskbarAppId(existing);
             existing.focus();
             return;
           }
@@ -492,6 +506,7 @@ var CrossVaultSwitcher = class extends import_obsidian.Plugin {
     }, 100);
   }
   focusWhenVisible(target) {
+    this.setTaskbarAppId(target);
     const focus = () => {
       try {
         if (target.isDestroyed()) return true;
@@ -520,6 +535,7 @@ var CrossVaultSwitcher = class extends import_obsidian.Plugin {
       const other = rm.BrowserWindow.fromId(winId);
       if (other && other.id !== self.id) {
         this.suppressCloseForCurrentTask();
+        this.setTaskbarAppId(other);
         other.focus();
         return true;
       }
