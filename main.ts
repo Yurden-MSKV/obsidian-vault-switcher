@@ -519,36 +519,61 @@ export default class CrossVaultSwitcher extends Plugin {
 			window.setTimeout(() => (this.switching = false), 0);
 		}
 		if (result !== true) this.switching = false;
-		if (result === true && rm) {
+		this.dlog(`separate vault-open result=${String(result)} windowsBefore=${before.size}`);
+		if (result === true && rm && self) {
+			this.focusOpenedVault(path, rm, self, before);
+		}
+		return result;
+	}
+
+	private focusOpenedVault(
+		path: string,
+		rm: RemoteLike,
+		self: BrowserWindowLike,
+		before: Set<number>,
+	) {
+		let api: MainApi | null = null;
+		try {
+			api = this.getMainApi();
+		} catch (e) {
+			this.dlog(`could not inspect opened vault window: ${errorText(e)}`);
+		}
+
+		const started = Date.now();
+		const timer = window.setInterval(() => {
 			const fresh = rm.BrowserWindow.getAllWindows().find(
 				(win) => !before.has(win.id) && !win.isDestroyed(),
 			);
 			if (fresh) {
+				window.clearInterval(timer);
+				this.dlog(`new vault window found id=${fresh.id}`);
 				this.focusWhenVisible(fresh);
-			} else {
-				// Obsidian may have focused an already-open window instead of
-				// creating another one. Explicitly bring that window forward.
-				let focused = false;
+				return;
+			}
+
+			if (api) {
 				try {
-					const api = this.getMainApi();
 					const targetId = this.findVaultId(api, path);
-					const winId = targetId && self
-						? api.findShowing(targetId, self.webContents.id)
-						: -1;
+					const winId = targetId ? api.findShowing(targetId, self.webContents.id) : -1;
 					const existing = winId >= 0 ? rm.BrowserWindow.fromId(winId) : null;
 					if (existing) {
+						window.clearInterval(timer);
+						this.dlog(`existing vault window found id=${existing.id}`);
 						existing.focus();
-						focused = true;
+						return;
 					}
 				} catch (e) {
-					this.dlog(`could not focus opened vault window: ${errorText(e)}`);
-				}
-				if (!focused) {
-					new Notice("Obsidian принял запрос, но окно волта не найдено. Попробуйте повторить.");
+					this.dlog(`could not inspect vault windows: ${errorText(e)}`);
 				}
 			}
-		}
-		return result;
+
+			if (Date.now() - started >= 8000) {
+				window.clearInterval(timer);
+				this.dlog(`no target window appeared after 8000ms; path=${path}`);
+				console.warn("[cross-vault-switcher] no target window appeared", { path, windows: before.size });
+				new Notice("Окно волта не появилось. Включите Debug log file в настройках плагина и повторите.");
+			}
+		}, 100);
 	}
 
 	private focusWhenVisible(target: BrowserWindowLike) {

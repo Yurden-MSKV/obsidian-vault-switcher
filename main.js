@@ -379,32 +379,52 @@ var CrossVaultSwitcher = class extends import_obsidian.Plugin {
       window.setTimeout(() => this.switching = false, 0);
     }
     if (result !== true) this.switching = false;
-    if (result === true && rm) {
+    this.dlog(`separate vault-open result=${String(result)} windowsBefore=${before.size}`);
+    if (result === true && rm && self) {
+      this.focusOpenedVault(path, rm, self, before);
+    }
+    return result;
+  }
+  focusOpenedVault(path, rm, self, before) {
+    let api = null;
+    try {
+      api = this.getMainApi();
+    } catch (e) {
+      this.dlog(`could not inspect opened vault window: ${errorText(e)}`);
+    }
+    const started = Date.now();
+    const timer = window.setInterval(() => {
       const fresh = rm.BrowserWindow.getAllWindows().find(
         (win) => !before.has(win.id) && !win.isDestroyed()
       );
       if (fresh) {
+        window.clearInterval(timer);
+        this.dlog(`new vault window found id=${fresh.id}`);
         this.focusWhenVisible(fresh);
-      } else {
-        let focused = false;
+        return;
+      }
+      if (api) {
         try {
-          const api = this.getMainApi();
           const targetId = this.findVaultId(api, path);
-          const winId = targetId && self ? api.findShowing(targetId, self.webContents.id) : -1;
+          const winId = targetId ? api.findShowing(targetId, self.webContents.id) : -1;
           const existing = winId >= 0 ? rm.BrowserWindow.fromId(winId) : null;
           if (existing) {
+            window.clearInterval(timer);
+            this.dlog(`existing vault window found id=${existing.id}`);
             existing.focus();
-            focused = true;
+            return;
           }
         } catch (e) {
-          this.dlog(`could not focus opened vault window: ${errorText(e)}`);
-        }
-        if (!focused) {
-          new import_obsidian.Notice("Obsidian \u043F\u0440\u0438\u043D\u044F\u043B \u0437\u0430\u043F\u0440\u043E\u0441, \u043D\u043E \u043E\u043A\u043D\u043E \u0432\u043E\u043B\u0442\u0430 \u043D\u0435 \u043D\u0430\u0439\u0434\u0435\u043D\u043E. \u041F\u043E\u043F\u0440\u043E\u0431\u0443\u0439\u0442\u0435 \u043F\u043E\u0432\u0442\u043E\u0440\u0438\u0442\u044C.");
+          this.dlog(`could not inspect vault windows: ${errorText(e)}`);
         }
       }
-    }
-    return result;
+      if (Date.now() - started >= 8e3) {
+        window.clearInterval(timer);
+        this.dlog(`no target window appeared after 8000ms; path=${path}`);
+        console.warn("[cross-vault-switcher] no target window appeared", { path, windows: before.size });
+        new import_obsidian.Notice("\u041E\u043A\u043D\u043E \u0432\u043E\u043B\u0442\u0430 \u043D\u0435 \u043F\u043E\u044F\u0432\u0438\u043B\u043E\u0441\u044C. \u0412\u043A\u043B\u044E\u0447\u0438\u0442\u0435 Debug log file \u0432 \u043D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0430\u0445 \u043F\u043B\u0430\u0433\u0438\u043D\u0430 \u0438 \u043F\u043E\u0432\u0442\u043E\u0440\u0438\u0442\u0435.");
+      }
+    }, 100);
   }
   focusWhenVisible(target) {
     const focus = () => {
