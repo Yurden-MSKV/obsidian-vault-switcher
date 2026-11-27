@@ -155,7 +155,7 @@ function errorText(e: unknown): string {
 const MAIN_PROCESS_CODE = String.raw`(function () {
 	const G = globalThis;
 	const KEY = "__crossVaultSwitcher";
-	if (G[KEY] && G[KEY].api && G[KEY].api.version === 3) return G[KEY].api;
+	if (G[KEY] && G[KEY].api && G[KEY].api.version === 4) return G[KEY].api;
 
 	const req = process.mainModule.require.bind(process.mainModule);
 	const { ipcMain, BrowserWindow, app, webContents } = req("electron");
@@ -294,7 +294,7 @@ const MAIN_PROCESS_CODE = String.raw`(function () {
 	installDiagnostics();
 
 	const api = {
-		version: 3,
+		version: 4,
 		setLog(file) { st.logFile = file || null; log("log started, pid=" + process.pid + " electron=" + process.versions.electron); return "ok"; },
 		log(msg) { log(String(msg)); return "ok"; },
 		install() { hook(); return "ok"; },
@@ -323,7 +323,13 @@ const MAIN_PROCESS_CODE = String.raw`(function () {
 			// BrowserWindow, then keep our effective-vault override in place.
 			const nativeClose = win.listeners("closed").find((listener) => {
 				const source = Function.prototype.toString.call(listener);
-				return source.includes("delete T[") && source.includes("ke(");
+				const mapping = source.match(/delete\s+([A-Za-z_$][\w$]*)\[([A-Za-z_$][\w$]*)\]/);
+				if (!mapping) return false;
+				const [, mapName, vaultIdName] = mapping;
+				const updatesOpenState =
+					source.includes("ke(" + vaultIdName + ",!1)") ||
+					source.includes("io(" + vaultIdName + ",!1)");
+				return source.includes("Object.keys(" + mapName + ")") && updatesOpenState;
 			});
 			if (!nativeClose) {
 				return JSON.stringify({ ok: false, error: "Obsidian native window mapping callback not found" });
