@@ -1,8 +1,9 @@
 {
 	"name": "cross-vault-switcher",
-	"version": "0.1.4",
+	"version": "0.1.5",
 	"private": true,
 	"description": "Switch Obsidian vaults in the current window or open them separately with Ctrl/Cmd-click.",
+	"author": "Yurden-MSKV",
 	"main": "main.js",
 	"scripts": {
 		"dev": "node esbuild.config.mjs",

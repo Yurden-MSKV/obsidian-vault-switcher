@@ -1,8 +1,9 @@
 {
 	"id": "cross-vault-switcher",
 	"name": "Cross Vault Switcher",
-	"version": "0.1.4",
+	"version": "0.1.5",
 	"minAppVersion": "1.15.0",
 	"description": "Left-click to switch vaults in the current window; Ctrl/Cmd-click to open another window and keep the current one.",
+	"author": "Yurden-MSKV",
 	"isDesktopOnly": true
 }
